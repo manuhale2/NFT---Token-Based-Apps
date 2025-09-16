@@ -56,6 +56,26 @@
     }
 )
 
+(define-map referral-network
+    principal
+    {
+        referrer: (optional principal),
+        total-referrals: uint,
+        successful-referrals: uint,
+        referral-rewards: uint,
+        referrer-level: uint
+    }
+)
+
+(define-map referral-rewards-earned
+    { user: principal, level: uint }
+    {
+        timestamp: uint,
+        bonus-points: uint,
+        reward-type: (string-ascii 32)
+    }
+)
+
 (define-constant ERR-OWNER-ONLY (err u100))
 (define-constant ERR-NOT-FOUND (err u101))
 (define-constant ERR-ALREADY-EXISTS (err u102))
@@ -64,6 +84,8 @@
 (define-constant ERR-MILESTONE-NOT-COMPLETED (err u105))
 (define-constant ERR-BADGE-INACTIVE (err u106))
 (define-constant ERR-ALREADY-COMPLETED (err u107))
+(define-constant ERR-ALREADY-HAS-REFERRER (err u108))
+(define-constant ERR-SELF-REFERRAL (err u109))
 
 (define-read-only (get-owner)
     (var-get contract-owner)
@@ -95,6 +117,14 @@
 
 (define-read-only (get-user-stats (user principal))
     (map-get? user-global-stats user)
+)
+
+(define-read-only (get-referral-info (user principal))
+    (map-get? referral-network user)
+)
+
+(define-read-only (get-referral-reward (user principal) (level uint))
+    (map-get? referral-rewards-earned { user: user, level: level })
 )
 
 (define-read-only (get-owner-of-badge (badge-id uint))
@@ -200,6 +230,7 @@
         (if (is-eq new-milestones (get required-milestones badge-info))
             (begin
                 (unwrap! (mint-badge tx-sender badge-type new-score (len new-timestamps)) ERR-UNAUTHORIZED)
+                (process-referral-reward tx-sender badge-type)
                 (ok true)
             )
             (ok true)
@@ -349,6 +380,122 @@
             completed: (get completed progress),
             progress-percentage: (/ (* (get completed-milestones progress) u100) (get required-milestones badge-info))
         })
+    )
+)
+
+(define-public (register-referral (referrer principal))
+    (let ((current-referral (map-get? referral-network tx-sender)))
+        (asserts! (not (is-eq tx-sender referrer)) ERR-SELF-REFERRAL)
+        (asserts! (is-none current-referral) ERR-ALREADY-HAS-REFERRER)
+        (map-set referral-network tx-sender
+            {
+                referrer: (some referrer),
+                total-referrals: u0,
+                successful-referrals: u0,
+                referral-rewards: u0,
+                referrer-level: u1
+            }
+        )
+        (update-referrer-stats referrer)
+        (ok true)
+    )
+)
+
+(define-private (update-referrer-stats (referrer principal))
+    (let ((referrer-info (default-to 
+                            { referrer: none, total-referrals: u0, successful-referrals: u0, referral-rewards: u0, referrer-level: u1 }
+                            (map-get? referral-network referrer))))
+        (map-set referral-network referrer
+            (merge referrer-info { total-referrals: (+ (get total-referrals referrer-info) u1) })
+        )
+        true
+    )
+)
+
+(define-private (process-referral-reward (user principal) (badge-type uint))
+    (let ((referral-info (map-get? referral-network user)))
+        (match referral-info
+            some-info
+            (match (get referrer some-info)
+                some-referrer
+                (begin
+                    (award-referral-bonus some-referrer badge-type)
+                    (update-successful-referral some-referrer)
+                    true
+                )
+                false
+            )
+            false
+        )
+    )
+)
+
+(define-private (award-referral-bonus (referrer principal) (badge-type uint))
+    (let ((bonus-points (* badge-type u5))
+          (referrer-info (default-to 
+                            { referrer: none, total-referrals: u0, successful-referrals: u0, referral-rewards: u0, referrer-level: u1 }
+                            (map-get? referral-network referrer)))
+          (new-rewards (+ (get referral-rewards referrer-info) bonus-points))
+          (new-level (+ (/ new-rewards u50) u1)))
+        (map-set referral-network referrer
+            (merge referrer-info { 
+                referral-rewards: new-rewards,
+                referrer-level: new-level
+            })
+        )
+        (map-set referral-rewards-earned 
+            { user: referrer, level: new-level }
+            {
+                timestamp: (+ stacks-block-height u0),
+                bonus-points: bonus-points,
+                reward-type: "badge-completion"
+            }
+        )
+        (update-referrer-global-stats referrer bonus-points)
+    )
+)
+
+(define-private (update-successful-referral (referrer principal))
+    (let ((referrer-info (unwrap-panic (map-get? referral-network referrer))))
+        (map-set referral-network referrer
+            (merge referrer-info { successful-referrals: (+ (get successful-referrals referrer-info) u1) })
+        )
+        true
+    )
+)
+
+(define-private (update-referrer-global-stats (referrer principal) (bonus-points uint))
+    (let ((current-stats (default-to 
+                            { total-badges: u0, total-milestones: u0, total-score: u0, learning-streak: u0, last-activity: u0 }
+                            (map-get? user-global-stats referrer))))
+        (map-set user-global-stats referrer
+            (merge current-stats { 
+                total-score: (+ (get total-score current-stats) bonus-points),
+                last-activity: (+ stacks-block-height u0)
+            })
+        )
+        true
+    )
+)
+
+(define-read-only (get-referral-leaderboard (user principal))
+    (let ((referral-info (map-get? referral-network user)))
+        (match referral-info
+            some-info (ok {
+                total-referrals: (get total-referrals some-info),
+                successful-referrals: (get successful-referrals some-info),
+                referral-rewards: (get referral-rewards some-info),
+                referrer-level: (get referrer-level some-info),
+                has-referrer: (is-some (get referrer some-info))
+            })
+            (ok {
+                total-referrals: u0,
+                successful-referrals: u0,
+                referral-rewards: u0,
+                referrer-level: u0,
+                has-referrer: false
+            })
+        )
     )
 )
 
