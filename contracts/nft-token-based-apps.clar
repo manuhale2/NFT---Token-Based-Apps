@@ -35,6 +35,13 @@
     }
 )
 
+(define-map badge-uris
+    uint
+    {
+        uri: (string-ascii 256)
+    }
+)
+
 (define-map milestone-definitions
     { badge-type: uint, milestone-index: uint }
     {
@@ -119,7 +126,10 @@
 )
 
 (define-read-only (get-token-uri (badge-id uint))
-    (ok (some "https://learning-hub.io/badge/metadata.json"))
+    (match (map-get? badge-uris badge-id)
+        some-entry (ok (some (get uri some-entry)))
+        (ok none)
+    )
 )
 
 (define-read-only (get-badge-type (badge-type-id uint))
@@ -330,6 +340,14 @@
             (merge (unwrap! (map-get? badge-metadata badge-id) ERR-NOT-FOUND)
                    { owner: recipient })
         )
+        (ok true)
+    )
+)
+
+(define-public (set-badge-uri (badge-id uint) (uri (string-ascii 256)))
+    (let ((info (unwrap! (map-get? badge-metadata badge-id) ERR-NOT-FOUND)))
+        (asserts! (is-eq tx-sender (get owner info)) ERR-UNAUTHORIZED)
+        (map-set badge-uris badge-id { uri: uri })
         (ok true)
     )
 )
