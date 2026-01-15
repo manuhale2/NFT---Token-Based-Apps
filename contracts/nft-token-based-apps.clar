@@ -644,6 +644,45 @@
     )
 )
 
+(define-map endorsements
+    { endorser: principal, endorsee: principal, badge-type: uint }
+    bool
+)
+
+(define-map endorsement-counts
+    { user: principal, badge-type: uint }
+    uint
+)
+
+(define-constant ERR-ALREADY-ENDORSED (err u113))
+(define-constant ERR-NOT-BADGE-HOLDER (err u114))
+
+(define-read-only (get-endorsement-status (endorser principal) (endorsee principal) (badge-type uint))
+    (default-to false (map-get? endorsements { endorser: endorser, endorsee: endorsee, badge-type: badge-type }))
+)
+
+(define-read-only (get-badge-endorsements (user principal) (badge-type uint))
+    (default-to u0 (map-get? endorsement-counts { user: user, badge-type: badge-type }))
+)
+
+(define-public (endorse-peer (endorsee principal) (badge-type uint))
+    (let ((current-count (get-badge-endorsements endorsee badge-type)))
+        (asserts! (not (is-eq tx-sender endorsee)) ERR-SELF-REFERRAL)
+        (asserts! (is-badge-earned tx-sender badge-type) ERR-NOT-BADGE-HOLDER)
+        (asserts! (is-badge-earned endorsee badge-type) ERR-NOT-BADGE-HOLDER)
+        (asserts! (not (get-endorsement-status tx-sender endorsee badge-type)) ERR-ALREADY-ENDORSED)
+        (map-set endorsements 
+            { endorser: tx-sender, endorsee: endorsee, badge-type: badge-type }
+            true
+        )
+        (map-set endorsement-counts 
+            { user: endorsee, badge-type: badge-type }
+            (+ current-count u1)
+        )
+        (ok true)
+    )
+)
+
 (begin
     (unwrap! (create-badge-type "Web3 Fundamentals" "Learn the basics of blockchain and Web3 technology" u5 "Beginner") ERR-INVALID-PARAMS)
     (unwrap! (add-milestone-definition u1 u0 "Blockchain Basics" "Understand what blockchain is and how it works" u10 true) ERR-INVALID-PARAMS)
