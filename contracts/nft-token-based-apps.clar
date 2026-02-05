@@ -103,6 +103,8 @@
     }
 )
 
+(define-map soulbound-config uint bool)
+
 (define-constant ERR-OWNER-ONLY (err u100))
 (define-constant ERR-NOT-FOUND (err u101))
 (define-constant ERR-ALREADY-EXISTS (err u102))
@@ -116,6 +118,7 @@
 (define-constant ERR-BADGE-NOT-EXPIRED (err u110))
 (define-constant ERR-BADGE-EXPIRED (err u111))
 (define-constant ERR-EXPIRATION-CONFIG-NOT-FOUND (err u112))
+(define-constant ERR-BADGE-SOULBOUND (err u115))
 
 (define-read-only (get-owner)
     (var-get contract-owner)
@@ -335,6 +338,7 @@
 (define-public (transfer (badge-id uint) (sender principal) (recipient principal))
     (begin
         (asserts! (is-eq tx-sender sender) ERR-UNAUTHORIZED)
+        (asserts! (not (is-badge-soulbound badge-id)) ERR-BADGE-SOULBOUND)
         (unwrap! (nft-transfer? learning-badge badge-id sender recipient) ERR-UNAUTHORIZED)
         (map-set badge-metadata badge-id
             (merge (unwrap! (map-get? badge-metadata badge-id) ERR-NOT-FOUND)
@@ -584,6 +588,22 @@
             )
             u0
         )
+    )
+)
+
+(define-read-only (is-badge-soulbound (badge-id uint))
+    (match (map-get? badge-metadata badge-id)
+        metadata (default-to false (map-get? soulbound-config (get badge-type metadata)))
+        false
+    )
+)
+
+(define-public (set-soulbound-status (badge-type uint) (soulbound bool))
+    (begin
+        (asserts! (is-eq tx-sender (var-get contract-owner)) ERR-OWNER-ONLY)
+        (asserts! (is-some (map-get? badge-types badge-type)) ERR-NOT-FOUND)
+        (map-set soulbound-config badge-type soulbound)
+        (ok true)
     )
 )
 
